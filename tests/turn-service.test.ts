@@ -1,10 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
+  archiveRoom,
   assertValidTurnSig,
+  cancelTurn,
   drawTurnIdempotent,
   joinTurn,
   markTurnShaking,
   revealTurnTransactional,
+  toggleTurnPaid,
   verifyTurnAccess,
   type LixiStore,
   type StoreTransaction,
@@ -308,5 +311,115 @@ describe('server/utils/turnService', () => {
     expect(roomPriv.ledger).toHaveLength(1)
     expect(roomPriv.ledger[0]?.isPaid).toBe(false)
     expect(roomPriv.ledger[0]?.secretHint).toBe('Hay di tre')
+  })
+
+  it('test_cancelTurn_sets_cancelled_and_clears_activeTurnId', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'ready' })
+    store.seedTurn(pub, priv)
+
+    await cancelTurn(store, { roomId: 'tet-2027', turnId: 'turn0001' })
+
+    expect(store.turnsPublic.get('turn0001')?.status).toBe('cancelled')
+    expect(store.rooms.get('tet-2027')?.activeTurnId).toBeNull()
+    expect(store.rooms.get('tet-2027')?.activeTurnPath).toBeNull()
+  })
+
+  it('test_forceReveal_rescues_stuck_shaking_turn_without_claimToken', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({
+      status: 'shaking',
+      playerName: 'Bình',
+      claimToken: 'device-lost',
+    })
+    store.seedTurn(pub, priv)
+
+    // Pre-drawn result exists (or even if draw hasn't finished yet)
+    await drawTurnIdempotent(
+      store,
+      { turnId: 'turn0001', claimToken: 'device-lost' },
+      async () => ({
+        title: 'Khách May Mắn',
+        wish: 'Chúc mừng năm mới!',
+        prophecy: '2027 phát tài!',
+        aiSource: 'fallback',
+      }),
+    )
+
+    const res = await revealTurnTransactional(store, {
+      turnId: 'turn0001',
+      bypassClaimCheck: true,
+    })
+
+    expect(res.status).toBe('revealed')
+    expect(store.turnsPublic.get('turn0001')?.status).toBe('revealed')
+    expect(store.rooms.get('tet-2027')?.leaderboard).toHaveLength(1)
+  })
+
+  it('test_togglePaid_updates_private_turn_and_ledger_atomically', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'shaking', playerName: 'Vy', claimToken: 'device-A' })
+    store.seedTurn(pub, priv)
+
+    await drawTurnIdempotent(
+      store,
+      { turnId: 'turn0001', claimToken: 'device-A' },
+      async () => ({
+        title: 'Ngọc Nữ',
+        wish: 'Vui vẻ!',
+        prophecy: '2027 rực rỡ!',
+        aiSource: 'fallback',
+      }),
+    )
+    await revealTurnTransactional(store, { turnId: 'turn0001', claimToken: 'device-A' })
+
+    const updatedLedger = await toggleTurnPaid(store, {
+      roomId: 'tet-2027',
+      turnId: 'turn0001',
+      isPaid: true,
+    })
+
+    expect(store.turnsPrivate.get('turn0001')?.isPaid).toBe(true)
+    expect(store.turnsPrivate.get('turn0001')?.paidAt).toBeTypeOf('number')
+    expect(updatedLedger[0]?.isPaid).toBe(true)
+    expect(updatedLedger[0]?.paidAt).toBeTypeOf('number')
+  })
+
+  it('test_archiveRoom_copies_to_archives_and_resets_leaderboard_and_ledger', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'shaking', playerName: 'Khánh', claimToken: 'device-A' })
+    store.seedTurn(pub, priv)
+
+    await drawTurnIdempotent(
+      store,
+      { turnId: 'turn0001', claimToken: 'device-A' },
+      async () => ({
+        title: 'Chiến Thần',
+        wish: 'Phát tài!',
+        prophecy: '2027 đại thắng!',
+        aiSource: 'fallback',
+      }),
+    )
+    const revealed = await revealTurnTransactional(store, { turnId: 'turn0001', claimToken: 'device-A' })
+    await toggleTurnPaid(store, { roomId: 'tet-2027', turnId: 'turn0001', isPaid: true })
+
+    const archived = await archiveRoom(store, {
+      roomId: 'tet-2027',
+      nextTitle: 'Lì Xì Mùng 2',
+    })
+
+    expect(archived.room.title).toBe('Lì Xì Mùng 2')
+    expect(archived.room.leaderboard).toHaveLength(0)
+    expect(archived.room.activeTurnId).toBeNull()
+    expect(store.roomsPrivate.get('tet-2027')?.ledger).toHaveLength(0)
+
+    const saved = store.archives.get(archived.archiveId) as {
+      totalAmount: number
+      totalPaid: number
+      turnCount: number
+    }
+    expect(saved.turnCount).toBe(1)
+    expect(saved.totalAmount).toBe(revealed.result.amount)
+    expect(saved.totalPaid).toBe(revealed.result.amount)
   })
 })

@@ -1,5 +1,7 @@
+import { randomBytes } from 'node:crypto'
 import type { Firestore } from 'firebase-admin/firestore'
 import { createError } from 'h3'
+import { DEFAULT_ROOM_TITLE } from '../../shared/constants/lixi'
 import type {
   AdminLedgerEntry,
   AiTone,
@@ -11,6 +13,7 @@ import type {
   LixiTurnResult,
   PrizeTier,
   VerifyTurnResponse,
+  WalletSummary,
 } from '../../shared/types/lixi'
 import { pickFallbackWish } from '../data/fallbackWishes'
 import { generateLixiCopy, type GeneratedAiCopy } from './ai'
@@ -443,5 +446,145 @@ export async function revealTurnTransactional(
     }
 
     return { status: 'revealed' as const, result }
+  })
+}
+
+export function summarizeWallet(ledger: AdminLedgerEntry[]): WalletSummary {
+  let totalCommitted = 0
+  let totalPaid = 0
+  for (const entry of ledger) {
+    totalCommitted += entry.amount
+    if (entry.isPaid) {
+      totalPaid += entry.amount
+    }
+  }
+  return {
+    totalCommitted,
+    totalPaid,
+    totalUnpaid: Math.max(0, totalCommitted - totalPaid),
+    turnCount: ledger.length,
+  }
+}
+
+export async function cancelTurn(
+  store: LixiStore,
+  input: { roomId: string; turnId: string },
+): Promise<void> {
+  await store.runTransaction(async (tx) => {
+    const [pub, room] = await Promise.all([
+      tx.getTurnPublic(input.turnId),
+      tx.getRoomPublic(input.roomId),
+    ])
+    if (!pub) {
+      throw createError({ statusCode: 404, statusMessage: 'Turn not found' })
+    }
+    if (pub.status === 'revealed') {
+      throw createError({ statusCode: 409, statusMessage: 'Cannot cancel an already revealed turn' })
+    }
+
+    const now = Date.now()
+    if (pub.status !== 'cancelled') {
+      await tx.setTurnPublic(input.turnId, {
+        ...pub,
+        status: 'cancelled',
+        updatedAt: now,
+      })
+    }
+
+    if (room && room.activeTurnId === input.turnId) {
+      await tx.setRoomPublic(input.roomId, {
+        ...room,
+        activeTurnId: null,
+        activeTurnPath: null,
+        updatedAt: now,
+      })
+    }
+  })
+}
+
+export async function toggleTurnPaid(
+  store: LixiStore,
+  input: { roomId: string; turnId: string; isPaid: boolean },
+): Promise<AdminLedgerEntry[]> {
+  return store.runTransaction(async (tx) => {
+    const [priv, roomPriv] = await Promise.all([
+      tx.getTurnPrivate(input.turnId),
+      tx.getRoomPrivate(input.roomId),
+    ])
+    if (!priv || !roomPriv) {
+      throw createError({ statusCode: 404, statusMessage: 'Turn or room not found' })
+    }
+
+    const now = Date.now()
+    const paidAt = input.isPaid ? (priv.paidAt ?? now) : null
+
+    await tx.setTurnPrivate(input.turnId, {
+      ...priv,
+      isPaid: input.isPaid,
+      paidAt,
+    })
+
+    const nextLedger = roomPriv.ledger.map((entry) =>
+      entry.turnId === input.turnId
+        ? { ...entry, isPaid: input.isPaid, paidAt }
+        : entry,
+    )
+
+    await tx.setRoomPrivate(input.roomId, {
+      ...roomPriv,
+      ledger: nextLedger,
+      updatedAt: now,
+    })
+
+    return nextLedger
+  })
+}
+
+export async function archiveRoom(
+  store: LixiStore,
+  input: { roomId: string; nextTitle?: string },
+): Promise<{ archiveId: string; room: LixiRoomPublic }> {
+  return store.runTransaction(async (tx) => {
+    const [room, roomPriv] = await Promise.all([
+      tx.getRoomPublic(input.roomId),
+      tx.getRoomPrivate(input.roomId),
+    ])
+    if (!room || !roomPriv) {
+      throw createError({ statusCode: 404, statusMessage: 'Room not found' })
+    }
+
+    const now = Date.now()
+    const archiveId = `${input.roomId}_${now}_${randomBytes(3).toString('hex')}`
+    const summary = summarizeWallet(roomPriv.ledger)
+
+    await tx.setArchive(archiveId, {
+      archiveId,
+      roomId: input.roomId,
+      title: room.title,
+      archivedAt: now,
+      totalAmount: summary.totalCommitted,
+      totalPaid: summary.totalPaid,
+      turnCount: summary.turnCount,
+      leaderboard: room.leaderboard,
+      ledger: roomPriv.ledger,
+    })
+
+    const nextRoom: LixiRoomPublic = {
+      ...room,
+      title: input.nextTitle?.trim() || DEFAULT_ROOM_TITLE,
+      activeTurnId: null,
+      activeTurnPath: null,
+      leaderboard: [],
+      updatedAt: now,
+    }
+
+    await tx.setRoomPublic(input.roomId, nextRoom)
+    await tx.setRoomPrivate(input.roomId, {
+      ...roomPriv,
+      ledger: [],
+      updatedAt: now,
+    })
+
+    return { archiveId, room: nextRoom }
   })
 }
