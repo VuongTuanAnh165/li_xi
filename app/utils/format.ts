@@ -1,5 +1,13 @@
 import type { AdminLedgerEntry, WalletSummary } from '../../shared/types/lixi'
 
+export function parseDenominationInput(raw: string | number | null | undefined): number | null {
+  const digits = String(raw ?? '').replace(/[^\d]/g, '')
+  if (!digits) return null
+  const num = Number(digits)
+  if (!Number.isFinite(num) || num < 1000 || num > 100_000_000) return null
+  return Math.round(num)
+}
+
 export function formatVnd(amount: number): string {
   const safe = Number.isFinite(amount) ? Math.round(amount) : 0
   const sign = safe < 0 ? '-' : ''

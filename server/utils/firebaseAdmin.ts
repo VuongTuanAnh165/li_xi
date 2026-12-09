@@ -7,16 +7,17 @@ import {
   DEFAULT_ROOM_TITLE,
 } from '../../shared/constants/lixi'
 import type { LixiRoomPrivate, LixiRoomPublic } from '../../shared/types/lixi'
+import { getServerSecrets } from './env'
 
 let cachedDb: Firestore | null = null
 
 export function getFirestoreAdmin(): Firestore {
   if (cachedDb) return cachedDb
 
-  const config = useRuntimeConfig()
-  const projectId = config.public.firebaseProjectId
-  const clientEmail = config.firebaseClientEmail
-  const privateKey = (config.firebasePrivateKey || '').replace(/\\n/g, '\n')
+  const secrets = getServerSecrets()
+  const projectId = secrets.firebaseProjectId
+  const clientEmail = secrets.firebaseClientEmail
+  const privateKey = secrets.firebasePrivateKey
 
   if (!projectId || !clientEmail || !privateKey) {
     throw new Error('Firebase Admin credentials are not fully configured')

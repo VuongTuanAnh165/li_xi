@@ -422,4 +422,54 @@ describe('server/utils/turnService', () => {
     expect(saved.totalAmount).toBe(revealed.result.amount)
     expect(saved.totalPaid).toBe(revealed.result.amount)
   })
+
+  it('test_forceReveal_immediately_rescues_stalled_drawing_turn_without_waiting', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'shaking', playerName: 'Quân', claimToken: 'device-lost' })
+    priv.drawState = 'drawing'
+    priv.drawnAmount = 100000
+    priv.drawnResult = null
+    store.seedTurn(pub, priv)
+
+    const started = Date.now()
+    const res = await revealTurnTransactional(store, {
+      turnId: 'turn0001',
+      bypassClaimCheck: true,
+    })
+    const elapsed = Date.now() - started
+
+    expect(elapsed).toBeLessThan(300)
+    expect(res.status).toBe('revealed')
+    expect(res.result.amount).toBe(100000)
+    expect(res.result.aiSource).toBe('fallback')
+  })
+
+  it('test_drawTurnIdempotent_never_strands_drawing_if_ai_throws', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'shaking', playerName: 'Mai', claimToken: 'device-A' })
+    store.seedTurn(pub, priv)
+
+    const result = await drawTurnIdempotent(
+      store,
+      { turnId: 'turn0001', claimToken: 'device-A' },
+      async () => {
+        throw new Error('Unexpected AI boom')
+      },
+    )
+
+    expect(result.aiSource).toBe('fallback')
+    expect(store.turnsPrivate.get('turn0001')?.drawState).toBe('drawn')
+    expect(store.turnsPrivate.get('turn0001')?.drawnResult).toEqual(result)
+  })
+
+  it('test_archiveRoom_cancels_in_progress_active_turn', async () => {
+    const store = new InMemoryLixiStore()
+    const { pub, priv } = makeTurn({ status: 'shaking', playerName: 'Đức', claimToken: 'device-A' })
+    store.seedTurn(pub, priv)
+
+    await archiveRoom(store, { roomId: 'tet-2027', nextTitle: 'Đợt Mùng 3' })
+
+    expect(store.turnsPublic.get('turn0001')?.status).toBe('cancelled')
+    expect(store.rooms.get('tet-2027')?.activeTurnId).toBeNull()
+  })
 })

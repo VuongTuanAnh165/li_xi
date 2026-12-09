@@ -2,6 +2,7 @@ import { AI_BUDGET_MS } from '../../shared/constants/lixi'
 import { aiWishOutputSchema } from '../../shared/schemas/lixi'
 import type { AiSource, AiTone, PrizeTier } from '../../shared/types/lixi'
 import { pickFallbackWish } from '../data/fallbackWishes'
+import { getServerSecrets } from './env'
 
 export interface AiProviderConfig {
   geminiApiKey: string
@@ -157,12 +158,12 @@ async function callOpenAiCompatible(
 }
 
 function getRuntimeAiConfig(): AiProviderConfig {
-  const config = useRuntimeConfig()
+  const s = getServerSecrets()
   return {
-    geminiApiKey: config.geminiApiKey,
-    geminiModel: config.geminiModel,
-    groqApiKey: config.groqApiKey,
-    openrouterApiKey: config.openrouterApiKey,
+    geminiApiKey: s.geminiApiKey,
+    geminiModel: s.geminiModel,
+    groqApiKey: s.groqApiKey,
+    openrouterApiKey: s.openrouterApiKey,
   }
 }
 

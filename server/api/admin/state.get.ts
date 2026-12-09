@@ -1,6 +1,7 @@
 import { defineEventHandler, getQuery, getRequestURL } from 'h3'
 import { DEFAULT_ROOM_ID } from '../../../shared/constants/lixi'
 import { requireAdmin } from '../../utils/auth'
+import { getServerSecrets } from '../../utils/env'
 import { ensureRoomExists, getFirestoreAdmin } from '../../utils/firebaseAdmin'
 import { createFirestoreLixiStore, summarizeWallet } from '../../utils/turnService'
 
@@ -20,8 +21,8 @@ export default defineEventHandler(async (event) => {
     ? await store.getTurnPublic(room.activeTurnId)
     : null
 
-  const config = useRuntimeConfig(event)
-  const origin = (config.public.siteUrl || getRequestURL(event).origin).replace(/\/+$/, '')
+  const { siteUrl } = getServerSecrets(event)
+  const origin = (siteUrl || getRequestURL(event).origin).replace(/\/+$/, '')
   const activeTurnQrUrl = room.activeTurnPath ? `${origin}${room.activeTurnPath}` : null
 
   return {

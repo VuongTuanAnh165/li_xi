@@ -15,7 +15,7 @@ import type {
   WalletSummary,
 } from '../../../shared/types/lixi'
 import AdminQrModal from '../../components/AdminQrModal.vue'
-import { formatShortTime, formatVnd } from '../../utils/format'
+import { formatShortTime, formatVnd, parseDenominationInput } from '../../utils/format'
 
 const loading = ref(true)
 const errorBanner = ref('')
@@ -133,8 +133,8 @@ function toggleDenomination(amount: number) {
 }
 
 function addCustomDenomination() {
-  const num = Number(customAmountInput.value.replace(/[^\d]/g, ''))
-  if (!Number.isFinite(num) || num < 1000) {
+  const num = parseDenominationInput(customAmountInput.value)
+  if (num === null) {
     flashToast('Nhập số tiền hợp lệ (>= 1.000đ)')
     return
   }

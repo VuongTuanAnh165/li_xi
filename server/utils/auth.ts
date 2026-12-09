@@ -1,5 +1,6 @@
 import { createError, deleteCookie, getCookie, setCookie, type H3Event } from 'h3'
 import { ADMIN_COOKIE_NAME, ADMIN_SESSION_TTL_MS } from '../../shared/constants/lixi'
+import { getServerSecrets } from './env'
 import { safeEqualStrings, signAdminSession, verifyAdminSession } from './hmac'
 
 export function verifyAdminSecret(input: string, expected: string): boolean {
@@ -29,15 +30,14 @@ export function isAdminAuthenticated(event: H3Event, hmacSecret: string): boolea
 }
 
 export function requireAdmin(event: H3Event): void {
-  const config = useRuntimeConfig(event)
-  const hmacSecret = config.hmacSecretKey
-  if (!hmacSecret) {
+  const { hmacSecretKey } = getServerSecrets(event)
+  if (!hmacSecretKey) {
     throw createError({
       statusCode: 500,
       statusMessage: 'Missing HMAC_SECRET_KEY configuration',
     })
   }
-  if (!isAdminAuthenticated(event, hmacSecret)) {
+  if (!isAdminAuthenticated(event, hmacSecretKey)) {
     throw createError({
       statusCode: 401,
       statusMessage: 'Unauthorized: Admin login required',

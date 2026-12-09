@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { computeWalletSummary, formatVnd } from '../app/utils/format'
+import { computeWalletSummary, formatVnd, parseDenominationInput } from '../app/utils/format'
 import { wrapVietnameseText } from '../app/utils/resultCardCanvas'
 import { isRestrictedWebView } from '../app/composables/useShake'
+import { useSound } from '../app/composables/useSound'
 
 describe('app/utils & composables helpers', () => {
   it('test_formatVnd_formats_vietnamese_currency_cleanly', () => {
@@ -59,5 +60,24 @@ describe('app/utils & composables helpers', () => {
     expect(isRestrictedWebView('Mozilla/5.0 (Linux; Android 14) FBAV/450.0.0')).toBe(true)
     expect(isRestrictedWebView('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) Version/17.0 Mobile/15E148 Safari/604.1')).toBe(false)
     expect(isRestrictedWebView('Mozilla/5.0 (Linux; Android 14; Pixel 8) Chrome/122.0.0.0 Mobile Safari/537.36')).toBe(false)
+  })
+
+  it('test_parseDenominationInput_handles_number_and_formatted_string', () => {
+    expect(parseDenominationInput(150000)).toBe(150000)
+    expect(parseDenominationInput('150.000đ')).toBe(150000)
+    expect(parseDenominationInput(500)).toBeNull()
+    expect(parseDenominationInput('')).toBeNull()
+  })
+
+  it('test_useSound_shares_singleton_state_across_calls', () => {
+    const pageSound = useSound()
+    const childSound = useSound()
+    if (pageSound.isMuted.value) pageSound.toggleMute()
+
+    pageSound.toggleMute()
+    expect(childSound.isMuted.value).toBe(true)
+
+    childSound.toggleMute()
+    expect(pageSound.isMuted.value).toBe(false)
   })
 })

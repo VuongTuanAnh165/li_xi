@@ -10,27 +10,29 @@ const SOUND_PATHS: Record<SoundKey, string> = {
   jackpot: '/sounds/jackpot.mp3',
 }
 
-export function useSound() {
-  const isUnlocked = ref(false)
-  const isMuted = ref(false)
-  const pool = new Map<SoundKey, HTMLAudioElement>()
+// Module-level singleton state so child components (e.g. FakeoutReveal)
+// reuse the exact HTMLAudioElements unlocked by the parent page's user gesture.
+const isUnlocked = ref(false)
+const isMuted = ref(false)
+const pool = new Map<SoundKey, HTMLAudioElement>()
 
-  function ensurePool(): void {
-    if (typeof window === 'undefined' || typeof Audio === 'undefined') return
-    if (pool.size > 0) return
+function ensurePool(): void {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return
+  if (pool.size > 0) return
 
-    for (const [key, src] of Object.entries(SOUND_PATHS) as Array<[SoundKey, string]>) {
-      try {
-        const audio = new Audio(src)
-        audio.preload = 'auto'
-        audio.setAttribute('playsinline', 'true')
-        pool.set(key, audio)
-      } catch {
-        // Safe fallback if browser blocks Audio construction
-      }
+  for (const [key, src] of Object.entries(SOUND_PATHS) as Array<[SoundKey, string]>) {
+    try {
+      const audio = new Audio(src)
+      audio.preload = 'auto'
+      audio.setAttribute('playsinline', 'true')
+      pool.set(key, audio)
+    } catch {
+      // Safe fallback if browser blocks Audio construction
     }
   }
+}
 
+export function useSound() {
   function unlockAudio(): void {
     ensurePool()
     if (isUnlocked.value) return

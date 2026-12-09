@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import type { Firestore } from 'firebase-admin/firestore'
 import { createError } from 'h3'
+import type { ZodType } from 'zod'
 import { DEFAULT_ROOM_TITLE } from '../../shared/constants/lixi'
 import type {
   AdminLedgerEntry,
@@ -104,6 +105,25 @@ export function assertValidTurnSig(turnId: string, sig: string, hmacSecret: stri
   if (!turnId || !sig || !verifyTurnSig(turnId, sig, hmacSecret)) {
     throw createError({ statusCode: 403, statusMessage: 'Invalid or tampered QR signature' })
   }
+}
+
+export function parseAndVerifyTurnBody<T>(
+  body: unknown,
+  schema: ZodType<T>,
+  hmacSecret: string,
+): T {
+  const raw = body && typeof body === 'object' ? (body as Record<string, unknown>) : {}
+  const rawTurnId = typeof raw.turnId === 'string' ? raw.turnId.trim() : ''
+  const rawSig = typeof raw.sig === 'string' ? raw.sig.trim() : ''
+
+  // Always verify HMAC before schema limits or any DB access so missing/oversized sig returns 403
+  assertValidTurnSig(rawTurnId, rawSig, hmacSecret)
+
+  const parsed = schema.safeParse(body)
+  if (!parsed.success) {
+    throw createError({ statusCode: 400, statusMessage: 'Dữ liệu không hợp lệ' })
+  }
+  return parsed.data
 }
 
 function assertNotCancelledOrMissing(pub: LixiTurnPublic | null, priv: LixiTurnPrivate | null): asserts pub is LixiTurnPublic {
@@ -269,8 +289,8 @@ export async function drawTurnIdempotent(
   }
 
   if (claimStep.mode === 'waiter') {
-    for (let i = 0; i < 55; i++) {
-      await new Promise((r) => setTimeout(r, 150))
+    for (let i = 0; i < 12; i++) {
+      await new Promise((r) => setTimeout(r, 400))
       const latest = await store.getTurnPrivate(input.turnId)
       if (latest?.drawnResult) {
         return latest.drawnResult
@@ -307,13 +327,21 @@ export async function drawTurnIdempotent(
 
   const { amount, pub, priv } = claimStep
   const fake = computeFakeout(amount, priv.allowedOptions, priv.enableFakeout)
-  const copy = await aiGenerator({
-    playerName: pub.playerName,
-    amount,
-    tier: fake.tier,
-    aiTone: priv.aiTone,
-    secretHint: priv.secretHint,
-  })
+  let copy: GeneratedAiCopy
+  try {
+    copy = await aiGenerator({
+      playerName: pub.playerName,
+      amount,
+      tier: fake.tier,
+      aiTone: priv.aiTone,
+      secretHint: priv.secretHint,
+    })
+  } catch {
+    copy = {
+      ...pickFallbackWish(fake.tier, priv.aiTone),
+      aiSource: 'fallback',
+    }
+  }
 
   const finalResult: LixiTurnResult = {
     amount,
@@ -358,14 +386,38 @@ export async function revealTurnTransactional(
   }
 
   if (!prePriv.drawnResult) {
-    const token = prePriv.claimToken ?? input.claimToken ?? 'host-rescue'
-    await store.runTransaction(async (tx) => {
-      const latest = await tx.getTurnPrivate(input.turnId)
-      if (latest && !latest.claimToken) {
-        await tx.setTurnPrivate(input.turnId, { ...latest, claimToken: token })
-      }
-    })
-    await drawTurnIdempotent(store, { turnId: input.turnId, claimToken: token })
+    if (input.bypassClaimCheck && prePriv.drawState === 'drawing') {
+      // Admin force-reveal rescues a stalled drawing turn immediately without polling
+      await store.runTransaction(async (tx) => {
+        const latest = await tx.getTurnPrivate(input.turnId)
+        if (!latest || latest.drawnResult) return
+        const amount = latest.drawnAmount ?? pickWeightedOption(latest.allowedOptions).amount
+        const fake = computeFakeout(amount, latest.allowedOptions, latest.enableFakeout)
+        const local = pickFallbackWish(fake.tier, latest.aiTone)
+        await tx.setTurnPrivate(input.turnId, {
+          ...latest,
+          drawState: 'drawn',
+          drawnAmount: amount,
+          drawnResult: {
+            amount,
+            fakeAmount: fake.fakeAmount,
+            fakeType: fake.fakeType,
+            tier: fake.tier,
+            ...local,
+            aiSource: 'fallback',
+          },
+        })
+      })
+    } else {
+      const token = prePriv.claimToken ?? input.claimToken ?? 'host-rescue'
+      await store.runTransaction(async (tx) => {
+        const latest = await tx.getTurnPrivate(input.turnId)
+        if (latest && !latest.claimToken) {
+          await tx.setTurnPrivate(input.turnId, { ...latest, claimToken: token })
+        }
+      })
+      await drawTurnIdempotent(store, { turnId: input.turnId, claimToken: token })
+    }
   }
 
   return store.runTransaction(async (tx) => {
@@ -553,9 +605,21 @@ export async function archiveRoom(
       throw createError({ statusCode: 404, statusMessage: 'Room not found' })
     }
 
+    const activeTurn = room.activeTurnId
+      ? await tx.getTurnPublic(room.activeTurnId)
+      : null
+
     const now = Date.now()
     const archiveId = `${input.roomId}_${now}_${randomBytes(3).toString('hex')}`
     const summary = summarizeWallet(roomPriv.ledger)
+
+    if (activeTurn && activeTurn.status !== 'revealed' && activeTurn.status !== 'cancelled') {
+      await tx.setTurnPublic(activeTurn.turnId, {
+        ...activeTurn,
+        status: 'cancelled',
+        updatedAt: now,
+      })
+    }
 
     await tx.setArchive(archiveId, {
       archiveId,

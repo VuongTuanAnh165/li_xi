@@ -3,6 +3,7 @@ import { createError, defineEventHandler, getRequestURL, readBody } from 'h3'
 import { createTurnSchema } from '../../../shared/schemas/lixi'
 import type { LixiTurnPrivate, LixiTurnPublic } from '../../../shared/types/lixi'
 import { requireAdmin } from '../../utils/auth'
+import { getServerSecrets } from '../../utils/env'
 import { ensureRoomExists, getFirestoreAdmin } from '../../utils/firebaseAdmin'
 import { signTurnId } from '../../utils/hmac'
 import { createFirestoreLixiStore } from '../../utils/turnService'
@@ -17,15 +18,15 @@ export default defineEventHandler(async (event) => {
   }
 
   const data = parsed.data
-  const config = useRuntimeConfig(event)
+  const { hmacSecretKey, siteUrl } = getServerSecrets(event)
   const db = getFirestoreAdmin()
   await ensureRoomExists(data.roomId, db)
   const store = createFirestoreLixiStore(db)
 
   const turnId = randomBytes(6).toString('base64url')
-  const sig = signTurnId(turnId, config.hmacSecretKey)
+  const sig = signTurnId(turnId, hmacSecretKey)
   const qrPath = `/play/${turnId}?sig=${sig}`
-  const origin = (config.public.siteUrl || getRequestURL(event).origin).replace(/\/+$/, '')
+  const origin = (siteUrl || getRequestURL(event).origin).replace(/\/+$/, '')
   const qrUrl = `${origin}${qrPath}`
 
   const turn = await store.runTransaction(async (tx) => {

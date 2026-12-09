@@ -28,14 +28,16 @@ export default defineNuxtConfig({
     },
   },
   runtimeConfig: {
-    geminiApiKey: process.env.GEMINI_API_KEY || '',
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
-    groqApiKey: process.env.GROQ_API_KEY || '',
-    openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
-    firebaseClientEmail: process.env.FIREBASE_CLIENT_EMAIL || '',
-    firebasePrivateKey: process.env.FIREBASE_PRIVATE_KEY || '',
-    hmacSecretKey: process.env.HMAC_SECRET_KEY || '',
-    adminSecretKey: process.env.ADMIN_SECRET_KEY || '',
+    // Keep server secrets empty at build time so .env literals are not baked into .output;
+    // Nitro reads NUXT_* at runtime and server/utils/env.ts also falls back to unprefixed process.env.*
+    geminiApiKey: '',
+    geminiModel: '',
+    groqApiKey: '',
+    openrouterApiKey: '',
+    firebaseClientEmail: '',
+    firebasePrivateKey: '',
+    hmacSecretKey: '',
+    adminSecretKey: '',
     public: {
       siteUrl: process.env.NUXT_PUBLIC_SITE_URL || '',
       firebaseApiKey: process.env.NUXT_PUBLIC_FIREBASE_API_KEY || '',

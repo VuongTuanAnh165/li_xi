@@ -1,4 +1,5 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
+import { getServerSecrets } from '../../utils/env'
 import { getFirestoreAdmin } from '../../utils/firebaseAdmin'
 import {
   assertValidTurnSig,
@@ -12,8 +13,8 @@ export default defineEventHandler(async (event) => {
   const sig = typeof query.sig === 'string' ? query.sig.trim() : ''
   const claimToken = typeof query.claimToken === 'string' ? query.claimToken.trim() : undefined
 
-  const config = useRuntimeConfig(event)
-  assertValidTurnSig(turnId, sig, config.hmacSecretKey)
+  const { hmacSecretKey } = getServerSecrets(event)
+  assertValidTurnSig(turnId, sig, hmacSecretKey)
 
   if (!turnId || turnId.length > 64) {
     throw createError({ statusCode: 400, statusMessage: 'Invalid turnId' })

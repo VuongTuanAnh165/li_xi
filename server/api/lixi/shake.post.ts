@@ -1,22 +1,17 @@
-import { createError, defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody } from 'h3'
 import { turnActionSchema } from '../../../shared/schemas/lixi'
+import { getServerSecrets } from '../../utils/env'
 import { getFirestoreAdmin } from '../../utils/firebaseAdmin'
 import {
-  assertValidTurnSig,
   createFirestoreLixiStore,
   markTurnShaking,
+  parseAndVerifyTurnBody,
 } from '../../utils/turnService'
 
 export default defineEventHandler(async (event) => {
-  const body = await readBody(event)
-  const parsed = turnActionSchema.safeParse(body)
-  if (!parsed.success) {
-    throw createError({ statusCode: 400, statusMessage: 'Dữ liệu không hợp lệ' })
-  }
-
-  const { turnId, sig, claimToken } = parsed.data
-  const config = useRuntimeConfig(event)
-  assertValidTurnSig(turnId, sig, config.hmacSecretKey)
+  const body = await readBody(event).catch(() => null)
+  const { hmacSecretKey } = getServerSecrets(event)
+  const { turnId, claimToken } = parseAndVerifyTurnBody(body, turnActionSchema, hmacSecretKey)
 
   const store = createFirestoreLixiStore(getFirestoreAdmin())
   const res = await markTurnShaking(store, { turnId, claimToken })
