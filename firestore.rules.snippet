@@ -1,0 +1,26 @@
+// ⚠️ CHỈ MERGE 5 BLOCK DƯỚI ĐÂY VÀO BÊN TRONG:
+// match /databases/{database}/documents { ... }
+// CỦA PROJECT ai-hub-1f53a TRÊN FIREBASE CONSOLE.
+// TUYỆT ĐỐI KHÔNG DEPLOY GHI ĐÈ MẤT RULES CỦA CÁC APP KHÁC!
+
+match /lixi_rooms/{roomId} {
+  allow read: if true;
+  allow write: if false;
+}
+
+match /lixi_rooms_private/{roomId} {
+  allow read, write: if false;
+}
+
+match /lixi_turns_public/{turnId} {
+  allow read: if true;
+  allow write: if false;
+}
+
+match /lixi_turns_private/{turnId} {
+  allow read, write: if false;
+}
+
+match /lixi_archives/{archiveId} {
+  allow read, write: if false;
+}
